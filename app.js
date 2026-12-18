@@ -170,7 +170,7 @@
     } catch (e) { return false; }
   };
   const hiddenHit = (el, type) => { if (isHidden(el)) { B.hiddenTargetEvents++; if (B.hiddenTargets.length < 10) B.hiddenTargets.push({ ms: Math.round(now()), type, target: label(el) }); } };
-  let recent = [], lastMove = null, movesSinceClick = 0, downAt = 0, lastPointer = null, lastKeyTs = -1e9, lastKeyNow = -1e9, lastPointerDownAt = -1e9, lastWheelAt = -1e9, lastTouchAt = -1e9,
+  let recent = [], lastMove = null, movesSinceClick = 0, downAt = 0, lastPointer = null, lastKeyTs = -1e9, lastKeyNow = -1e9, lastPointerDownAt = -1e9, lastWheelAt = -1e9, lastTouchAt = -1e9, pressStart = null, lastPress = null, lastTouch = null,
       lastTabAt = -1e9, lastCompEndAt = -1e9, lastWindowFocusAt = -1e9, lastScrollY = window.scrollY, lastClickPos = null, maxStepSinceClick = 0, keyCredit = false, pointerHeld = false;
   const held = new Map();
   addEventListener('pointermove', e => { const c = e.getCoalescedEvents ? e.getCoalescedEvents().length : 0; if (c > B.maxCoalesced) B.maxCoalesced = c; }, true);
@@ -182,7 +182,11 @@
     if (e.buttons === 0) pointerHeld = false;
     lastMove = { x: e.clientX, y: e.clientY }; recent.push({ t: now(), step, x: e.clientX, y: e.clientY }); if (recent.length > 300) recent.shift();
   }, true);
-  addEventListener('pointerdown', e => { lastPointerDownAt = now(); pointerHeld = true; lastPointer = { type: e.pointerType, pressure: e.pressure }; if (!B.pointerTypes.includes(e.pointerType)) B.pointerTypes.push(e.pointerType); }, true);
+  addEventListener('pointerdown', e => { lastPointerDownAt = now(); pointerHeld = true; lastPointer = { type: e.pointerType, pressure: e.pressure }; if (!B.pointerTypes.includes(e.pointerType)) B.pointerTypes.push(e.pointerType);
+    pressStart = { ts: e.timeStamp, x: e.clientX, y: e.clientY, w: e.width, h: e.height }; }, true);
+  addEventListener('pointerup', e => { if (pressStart) lastPress = { at: now(), ms: r2(e.timeStamp - pressStart.ts), move: r2(Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y)), w: pressStart.w, h: pressStart.h }; pressStart = null; }, true);
+  addEventListener('pointercancel', () => { pressStart = null; lastPress = null; }, true);
+  addEventListener('touchstart', e => { const c = e.changedTouches && e.changedTouches[0]; lastTouch = c ? { at: now(), rx: c.radiusX, ry: c.radiusY, force: c.force, n: e.touches ? e.touches.length : null } : null; }, { capture: true, passive: true });
   for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { pointerHeld = false; }, true);
   addEventListener('mousedown', e => { downAt = e.timeStamp; }, true);
   for (const ev of ['touchstart', 'touchmove']) addEventListener(ev, () => { lastTouchAt = now(); }, { capture: true, passive: true });
@@ -197,11 +201,15 @@
     const offX = window.screenX + (outerWidth - innerWidth), offY = window.screenY + (outerHeight - innerHeight);
     const hid = isHidden(el);
     if (hid) hiddenHit(el, 'click');
+    const pr = !viaKey && lastPress && t - lastPress.at <= 1500 ? lastPress : null, tc = touch && !viaKey && lastTouch && t - lastTouch.at <= 5000 ? lastTouch : null;
+    lastPress = null; lastTouch = null;
     if (B.clicks.length < 40) B.clicks.push({ ms: Math.round(t), target: label(el), trusted: e.isTrusted, kind: viaKey ? 'key-or-script' : touch ? 'touch' : 'mouse',
       movesSince: since, movesLast500ms: pre.length, maxStep, samePlace: !moved, holdMs: downAt ? r2(e.timeStamp - downAt) : null,
       centerOff: r ? r2(Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2))) : null,
       client: [e.clientX, e.clientY], screen: [e.screenX, e.screenY], screenEqClient: e.screenX === e.clientX && e.screenY === e.clientY, offsetNonZero: offX !== 0 || offY !== 0,
       pressure: lastPointer ? lastPointer.pressure : null, hasFocus: document.hasFocus(), activation: navigator.userActivation ? navigator.userActivation.isActive : null, hidden: hid,
+      pressMs: pr ? pr.ms : null, pressMove: pr ? pr.move : null, ptW: pr ? pr.w : null, ptH: pr ? pr.h : null,
+      touchRx: tc ? tc.rx : null, touchRy: tc ? tc.ry : null, touchForce: tc ? tc.force : null, touchN: tc ? tc.n : null,
       approach: recent.slice(-12).map(m => [Math.round(t - m.t), Math.round(m.x), Math.round(m.y)]) });
     downAt = 0; tl('click', { target: label(el) });
     runProbes();
@@ -359,7 +367,8 @@
         blur: B.blur, visibility: B.visibility, resize: B.resize, pointer_types: B.pointerTypes.join(',') },
       clicks: B.clicks.map((c, idx) => ({ idx, ms: i(c.ms), target: t(c.target), trusted: c.trusted === true, kind: c.kind, moves_since: i(c.movesSince), moves_last_500ms: i(c.movesLast500ms), max_step: i(c.maxStep), same_place: !!c.samePlace,
         hold_ms: x(c.holdMs), center_off: x(c.centerOff), client_x: i(c.client[0]), client_y: i(c.client[1]), screen_x: i(c.screen[0]), screen_y: i(c.screen[1]), screen_eq_client: !!c.screenEqClient, offset_non_zero: !!c.offsetNonZero,
-        pressure: x(c.pressure), has_focus: c.hasFocus === true ? true : c.hasFocus === false ? false : null, activation: c.activation === true ? true : c.activation === false ? false : null, hidden: !!c.hidden, path: c.approach })),
+        pressure: x(c.pressure), has_focus: c.hasFocus === true ? true : c.hasFocus === false ? false : null, activation: c.activation === true ? true : c.activation === false ? false : null, hidden: !!c.hidden,
+        press_ms: x(c.pressMs), press_move: x(c.pressMove), pt_w: x(c.ptW), pt_h: x(c.ptH), touch_rx: x(c.touchRx), touch_ry: x(c.touchRy), touch_force: x(c.touchForce), touch_n: i(c.touchN), path: c.approach })),
       key_dwell: B.dwellMs.filter(v => typeof v === 'number' && isFinite(v)), key_flight: B.flightMs.filter(v => typeof v === 'number' && isFinite(v)),
       wheel_deltas: B.wheelDeltas.map(v => x(v) === null ? 0 : v), wheel_gaps: B.wheelGapsMs.map(v => i(v) === null ? 0 : i(v)),
       input_types: Object.entries(B.inputTypes).map(([input_type, count]) => ({ input_type: t(input_type), count })),
@@ -377,7 +386,7 @@
   }
   function build(reason, withEnv, final) {
     const p = { session_id: SESSION, seq: seq++, reason, page_url: (location.origin + location.pathname + location.search).slice(0, 300), device: DEV,
-      meta: { v: 3, ms: Math.round(now()), at: new Date().toISOString(), final: !!final, vis: document.visibilityState, focus: document.hasFocus(), sent: stats.sent, failed: stats.failed, dropped: stats.dropped, retries: stats.retries } };
+      meta: { v: 4, ms: Math.round(now()), at: new Date().toISOString(), final: !!final, vis: document.visibilityState, focus: document.hasFocus(), sent: stats.sent, failed: stats.failed, dropped: stats.dropped, retries: stats.retries } };
     if (withEnv) Object.assign(p, envParts());
     return Object.assign(p, behaviorParts(), watchParts());
   }
